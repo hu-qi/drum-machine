@@ -4,7 +4,7 @@
  * 与 sequencer / scheduler / audio 解耦：只负责 DOM 与把调度回调映射成高亮。
  */
 
-import { createSequencer, TRACKS } from './sequencer.js';
+import { createSequencer } from './sequencer.js';
 import { createScheduler } from './scheduler.js';
 import { createAudioEngine } from './audio.js';
 
@@ -65,7 +65,7 @@ export function mountDrumMachine(root, options = {}) {
   let audioContext = null;
   let scheduler = null;
   let playing = false;
-  let highlightTimers = [];
+  const highlightTimers = new Set();
 
   function cellKey(track, step) {
     return `${track}:${step}`;
@@ -83,7 +83,7 @@ export function mountDrumMachine(root, options = {}) {
     for (const timer of highlightTimers) {
       clearTimeout(timer);
     }
-    highlightTimers = [];
+    highlightTimers.clear();
     for (const column of columns) {
       for (const cell of column) {
         cell.classList.remove('is-current');
@@ -158,7 +158,11 @@ export function mountDrumMachine(root, options = {}) {
       onStep: (step, time) => {
         // 音频按 time 精确发声，高亮按同一时间点延迟到播放时刻
         const delay = Math.max(0, (time - audioContext.currentTime) * 1000);
-        highlightTimers.push(setTimeout(() => highlightStep(step), delay));
+        const timer = setTimeout(() => {
+          highlightTimers.delete(timer);
+          highlightStep(step);
+        }, delay);
+        highlightTimers.add(timer);
       },
     });
   }
@@ -222,6 +226,3 @@ export function mountDrumMachine(root, options = {}) {
     },
   };
 }
-
-// 默认轨顺序导出，方便页面侧做自检
-export { TRACKS };

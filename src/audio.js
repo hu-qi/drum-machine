@@ -11,11 +11,17 @@ export const VOICES = ['kick', 'snare', 'hat'];
 
 const noiseCache = new WeakMap();
 
+/** 噪声 buffer 按「上下文 + 时长」缓存，避免每步重复分配（snare 与 hat 时长不同，各留一份）。 */
 function makeNoiseBuffer(context, duration) {
+  let byDuration = noiseCache.get(context);
+  if (!byDuration) {
+    byDuration = new Map();
+    noiseCache.set(context, byDuration);
+  }
   const key = duration.toFixed(4);
-  const cached = noiseCache.get(context);
-  if (cached && cached.key === key) {
-    return cached.buffer;
+  const cached = byDuration.get(key);
+  if (cached) {
+    return cached;
   }
   const frames = Math.max(1, Math.floor(context.sampleRate * duration));
   const buffer = context.createBuffer(1, frames, context.sampleRate);
@@ -23,7 +29,7 @@ function makeNoiseBuffer(context, duration) {
   for (let i = 0; i < frames; i += 1) {
     data[i] = Math.random() * 2 - 1;
   }
-  noiseCache.set(context, { key, buffer });
+  byDuration.set(key, buffer);
   return buffer;
 }
 

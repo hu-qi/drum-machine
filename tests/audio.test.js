@@ -177,6 +177,16 @@ test('三轨音色互不相同（分派到不同合成路径）', () => {
   );
 });
 
+test('同一上下文复用噪声 buffer（snare / hat 各一份），不逐步重复分配', () => {
+  const ctx = fakeContext();
+  const engine = createAudioEngine(ctx);
+  engine.trigger('snare', 0);
+  engine.trigger('snare', 0.5);
+  engine.trigger('hat', 1);
+  engine.trigger('hat', 1.5);
+  assert.equal(ctx.created.buffers.length, 2, '应各缓存一份噪声 buffer');
+});
+
 test('未知轨名抛 RangeError，不产生任何节点', () => {
   const ctx = fakeContext();
   const engine = createAudioEngine(ctx);
