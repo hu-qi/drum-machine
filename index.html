@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>可视化鼓机 · 3 轨 × 16 步</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main id="app" class="drum-machine">
+      <header class="drum-machine__header">
+        <h1 class="drum-machine__title">可视化鼓机</h1>
+        <p class="drum-machine__meta">3 轨 × 16 步 · <span id="bpm">120</span> BPM · 16 分音符循环</p>
+      </header>
+
+      <section id="grid" class="grid" role="grid" aria-label="3 轨 16 步音序器网格"></section>
+
+      <footer class="transport">
+        <button id="play" class="transport__play" type="button" aria-pressed="false">▶ 播放</button>
+        <span id="step-display" class="transport__step" aria-live="off">当前步：—</span>
+        <span class="transport__hint">播放中点击格子即可实时编辑，改动在下一圈生效</span>
+      </footer>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
