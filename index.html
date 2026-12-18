@@ -13,6 +13,22 @@
         <p class="drum-machine__meta">3 轨 × 16 步 · <span id="bpm">120</span> BPM · 16 分音符循环</p>
       </header>
 
+      <section id="pattern-bar" class="pattern-bar" aria-label="曲目选择与自定义曲目">
+        <div class="pattern-bar__group">
+          <label class="pattern-bar__label" for="pattern-select">曲目</label>
+          <select id="pattern-select" class="pattern-select"></select>
+        </div>
+        <div class="pattern-bar__group pattern-bar__group--custom">
+          <input id="pattern-name" class="pattern-name" type="text" maxlength="40" placeholder="自定义曲目名称" aria-label="自定义曲目名称" />
+          <button id="pattern-save" class="pattern-action" type="button">保存曲目</button>
+          <button id="pattern-delete" class="pattern-action pattern-action--danger" type="button">删除</button>
+          <button id="pattern-export" class="pattern-action" type="button">导出 JSON</button>
+          <button id="pattern-import" class="pattern-action" type="button">导入 JSON</button>
+          <input id="pattern-import-file" class="pattern-import-input" type="file" accept="application/json,.json" hidden />
+        </div>
+        <p id="pattern-status" class="pattern-status" role="status" aria-live="polite">曲库加载中…</p>
+      </section>
+
       <section id="grid" class="grid" role="grid" aria-label="3 轨 16 步音序器网格"></section>
 
       <footer class="transport">
