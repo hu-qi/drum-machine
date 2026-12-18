@@ -43,7 +43,7 @@ function connect(source, ...chain) {
 }
 
 /** Kick：150Hz → 40Hz 的正弦下扫，配 250ms 指数衰减。 */
-export function scheduleKick(context, time) {
+export function scheduleKick(context, time, register = () => {}) {
   const osc = context.createOscillator();
   const gain = context.createGain();
 
@@ -57,10 +57,11 @@ export function scheduleKick(context, time) {
   connect(osc, gain, context.destination);
   osc.start(time);
   osc.stop(time + 0.3);
+  register(osc);
 }
 
 /** Snare：200ms 噪声经带通（~1.8kHz），180ms 衰减包络。 */
-export function scheduleSnare(context, time) {
+export function scheduleSnare(context, time, register = () => {}) {
   const noise = context.createBufferSource();
   noise.buffer = makeNoiseBuffer(context, 0.2);
 
@@ -76,10 +77,11 @@ export function scheduleSnare(context, time) {
   connect(noise, filter, gain, context.destination);
   noise.start(time);
   noise.stop(time + 0.2);
+  register(noise);
 }
 
 /** Hi-Hat：60ms 噪声经高通（7kHz），50ms 极短包络。 */
-export function scheduleHiHat(context, time) {
+export function scheduleHiHat(context, time, register = () => {}) {
   const noise = context.createBufferSource();
   noise.buffer = makeNoiseBuffer(context, 0.06);
 
@@ -95,6 +97,7 @@ export function scheduleHiHat(context, time) {
   connect(noise, filter, gain, context.destination);
   noise.start(time);
   noise.stop(time + 0.06);
+  register(noise);
 }
 
 const voicesByTrack = {
@@ -106,13 +109,31 @@ const voicesByTrack = {
 /**
  * 创建音频引擎：把轨名分派到对应合成函数。
  *
+ * 引擎登记每个已排入 Web Audio 时间轴的发声源节点；`cancelScheduled()`
+ * 以「立即停止 + 断开输出」的方式取消它们，保证停止后未来时间点不再发声
+ * （Web Audio 语义：stop 时间不晚于 start 时间即不发声）。
+ *
  * @param {AudioContext} context
- * @returns {{context: AudioContext, trigger: (track: string, time?: number) => void}}
+ * @returns {{
+ *   context: AudioContext,
+ *   trigger: (track: string, time?: number) => void,
+ *   cancelScheduled: () => void,
+ *   pendingCount: () => number,
+ * }}
  */
 export function createAudioEngine(context) {
   if (!context) {
     throw new TypeError('createAudioEngine 需要 AudioContext');
   }
+
+  /** 已排入时间轴、尚未自然结束的发声源节点（kick 用振荡器，snare/hat 用噪声源）。 */
+  const pending = new Set();
+
+  function register(source) {
+    pending.add(source);
+    source.onended = () => pending.delete(source);
+  }
+
   return {
     context,
     trigger(track, time = context.currentTime) {
@@ -120,7 +141,24 @@ export function createAudioEngine(context) {
       if (!schedule) {
         throw new RangeError(`未知音轨: ${track}`);
       }
-      schedule(context, time);
+      schedule(context, time, register);
     },
+    cancelScheduled() {
+      for (const source of pending) {
+        // 已自然结束/已停止的节点会抛 InvalidStateError，忽略即可
+        try {
+          source.stop(0);
+        } catch {
+          /* 忽略：节点已结束 */
+        }
+        try {
+          source.disconnect();
+        } catch {
+          /* 忽略：节点已断开 */
+        }
+      }
+      pending.clear();
+    },
+    pendingCount: () => pending.size,
   };
 }

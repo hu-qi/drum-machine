@@ -41,6 +41,7 @@ const silentTrigger = () => {};
  * @param {{setInterval: Function, clearInterval: Function}} [options.timers] 定时器实现
  * @param {(track: string, time: number, step: number) => void} [options.trigger] 发声回调
  * @param {(step: number, time: number) => void} [options.onStep] 每步回调（UI 高亮用）
+ * @param {() => void} [options.cancelPending] 取消「已排入时间轴、尚未发声」的声音（stop 时调用）
  */
 export function createScheduler({
   sequencer,
@@ -49,6 +50,7 @@ export function createScheduler({
   timers = defaultTimers,
   trigger = silentTrigger,
   onStep = silentTrigger,
+  cancelPending = silentTrigger,
   lookaheadMs = LOOKAHEAD_MS,
   scheduleAheadTime = SCHEDULE_AHEAD_TIME,
 } = {}) {
@@ -106,6 +108,9 @@ export function createScheduler({
       timerId = null;
     }
     sequencer.setCurrentStep(0);
+    // lookahead 已把未来 0.1s 内该响的步排进了 Web Audio 时间轴：必须一并取消，
+    // 否则停止后这些节点仍会按原定时间发声。
+    cancelPending();
   }
 
   return {

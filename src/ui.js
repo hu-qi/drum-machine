@@ -64,6 +64,7 @@ export function mountDrumMachine(root, options = {}) {
 
   let audioContext = null;
   let scheduler = null;
+  let engine = null;
   let playing = false;
   const highlightTimers = new Set();
 
@@ -149,12 +150,14 @@ export function mountDrumMachine(root, options = {}) {
       return;
     }
     audioContext = createAudioContext();
-    const engine = createAudioEngine(audioContext);
+    engine = createAudioEngine(audioContext);
     scheduler = createScheduler({
       sequencer,
       bpm,
       clock: audioContext,
       trigger: (track, time) => engine.trigger(track, time),
+      // 停止时取消 lookahead 已排入时间轴的发声，避免停止后仍有声音
+      cancelPending: () => engine.cancelScheduled(),
       onStep: (step, time) => {
         // 音频按 time 精确发声，高亮按同一时间点延迟到播放时刻
         const delay = Math.max(0, (time - audioContext.currentTime) * 1000);
