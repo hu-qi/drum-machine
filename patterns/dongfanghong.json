@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "dongfanghong",
+  "name": "东方红",
+  "description": "进行曲式四拍重音，稳健庄重",
+  "bpm": 120,
+  "steps": 16,
+  "tracks": {
+    "kick": [0, 4, 8, 12],
+    "snare": [4, 12],
+    "hat": [0, 2, 4, 6, 8, 10, 12, 14]
+  }
+}

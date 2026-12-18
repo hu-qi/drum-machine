@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "patterns": [
+    {
+      "id": "dongfanghong",
+      "file": "dongfanghong.json",
+      "name": "东方红",
+      "description": "进行曲式四拍重音，稳健庄重"
+    },
+    {
+      "id": "liushui",
+      "file": "liushui.json",
+      "name": "流水",
+      "description": "连续踩镲如流水，底鼓疏密相间"
+    },
+    {
+      "id": "rock",
+      "file": "rock.json",
+      "name": "摇滚",
+      "description": "经典摇滚反拍军鼓与切分底鼓"
+    },
+    {
+      "id": "electronic",
+      "file": "electronic.json",
+      "name": "电子",
+      "description": "四拍底鼓配离拍踩镲，舞曲律动"
+    },
+    {
+      "id": "hiphop",
+      "file": "hiphop.json",
+      "name": "嘻哈",
+      "description": "松弛切分底鼓与厚重二四拍军鼓"
+    }
+  ]
+}

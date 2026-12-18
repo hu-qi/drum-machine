@@ -66,7 +66,7 @@ test('validatePattern：非法曲目给出可读错误', () => {
     [samplePattern({ tracks: { kick: [0], snare: [4] } }), 'hat'],
     [samplePattern({ tracks: { kick: [0, 16], snare: [4], hat: [2] } }), '越界'],
     [samplePattern({ tracks: { kick: [0, 0], snare: [4], hat: [2] } }), '重复'],
-    [samplePattern({ tracks: { kick: [0], snare: [4], hat: [2, 3] } }), '步数'],
+    [samplePattern({ tracks: { kick: [0, '1'], snare: [4], hat: [2] } }), '整数'],
   ];
   for (const [pattern, keyword] of cases) {
     const result = validatePattern(pattern);
@@ -174,4 +174,26 @@ test('sequencerToPattern：未提供 id 时自动生成且合法', () => {
   const pattern = sequencerToPattern(sequencer, { name: '自定义' });
   assert.match(pattern.id, /^custom-/);
   assert.equal(validatePattern(pattern).valid, true);
+});
+test('applyPatternToSequencer：切换过程不调用 advance / setCurrentStep（播放态不被重置）', () => {
+  const sequencer = patternToSequencer(samplePattern());
+  sequencer.setCurrentStep(9);
+  let advanceCalls = 0;
+  let setStepCalls = 0;
+  const originalAdvance = sequencer.advance;
+  const originalSetStep = sequencer.setCurrentStep;
+  sequencer.advance = (...args) => {
+    advanceCalls += 1;
+    return originalAdvance(...args);
+  };
+  sequencer.setCurrentStep = (...args) => {
+    setStepCalls += 1;
+    return originalSetStep(...args);
+  };
+
+  applyPatternToSequencer(sequencer, samplePattern({ id: 'other2', tracks: { kick: [2], snare: [], hat: [] } }));
+
+  assert.equal(advanceCalls, 0);
+  assert.equal(setStepCalls, 0);
+  assert.equal(sequencer.getCurrentStep(), 9);
 });

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "electronic",
+  "name": "电子",
+  "description": "四拍底鼓配离拍踩镲，舞曲律动",
+  "bpm": 120,
+  "steps": 16,
+  "tracks": {
+    "kick": [0, 4, 8, 12],
+    "snare": [4, 12],
+    "hat": [2, 6, 10, 14]
+  }
+}
