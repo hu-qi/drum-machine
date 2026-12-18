@@ -36,33 +36,42 @@ export function createSequencer({ tracks = TRACKS, steps = STEPS_PER_PATTERN } =
 ```js
 export const LOOKAHEAD_MS = 25;
 export const SCHEDULE_AHEAD_TIME = 0.1;
-export function stepInterval(bpm = 120)             // 60 / bpm / 4
+export function stepInterval(bpm = 120)                    // 60 / bpm / 4
 export function createScheduler({
   sequencer, bpm = 120,
-  clock = { currentTime },
-  schedule = { setInterval, clearInterval } | 注入式定时器,
+  clock,                                                   // 必填：提供 currentTime（浏览器传 AudioContext）
+  timers = { setInterval, clearInterval },                 // 轮询定时器实现（可注入）
   trigger = (track, time, step) => {},
   onStep = (step, time) => {},
+  cancelPending = () => {},                                // 取消已排入时间轴、尚未发声的节点（stop 时调用）
+  lookaheadMs = LOOKAHEAD_MS,
+  scheduleAheadTime = SCHEDULE_AHEAD_TIME,
 })
-// → { start(), stop(), isRunning(), tick(), getNextStepTime(), stepInterval }
+// → { start(), stop(), tick(), isRunning(), getNextStepTime(), stepInterval, bpm }
 ```
-- `tick()`：当 `nextStepTime < clock.currentTime + SCHEDULE_AHEAD_TIME` 时循环调度；每次从 `sequencer.advance()` 取步号、对 `activeTracksAt(step)` 逐个 `trigger(track, time, step)`，并回调 `onStep(step, time)` 供 UI 高亮。
-- `stop()`：清定时器、置 `running=false`，之后 `tick()` 不产生任何 `trigger`；下次 `start()` 从步 0 重新计时。
-- 定时器可注入（默认 `setInterval`/`clearInterval`），测试不依赖真实时间。
+- `tick()`：当 `nextStepTime < clock.currentTime + scheduleAheadTime` 时循环调度；每次从 `sequencer.advance()` 取步号、对 `activeTracksAt(step)` 逐个 `trigger(track, time, step)`，并回调 `onStep(step, time)` 供 UI 高亮。
+- `stop()`：清轮询定时器、置 `running=false`、步进复位到 0，并调用 `cancelPending()` 取消已排入 Web Audio 时间轴的发声节点（否则停止后 ≤0.1s 窗口内仍会响）；之后 `tick()` 不产生任何 `trigger`。重复 `stop()` 幂等。
+- 定时器 / 时钟 / 提前窗口均可注入（默认 `setInterval`/`clearInterval`、25ms / 0.1s），测试不依赖真实时间。
 
 ### `src/audio.js`
 ```js
 export const VOICES = ['kick', 'snare', 'hat'];
 export function createAudioEngine(context)
-// → { context, trigger(track, time) }（内部按轨分派到 kick/snare/hat 合成函数）
+// → { context, trigger(track, time), cancelScheduled(), pendingCount() }
 ```
-合成函数 `scheduleKick(ctx, time)` / `scheduleSnare(ctx, time)` / `scheduleHiHat(ctx, time)` 只调用 Web Audio 节点参数，测试用假 context 断言分派与参数。
+- `trigger(track, time)`：按轨分派到 `scheduleKick` / `scheduleSnare` / `scheduleHiHat` 并把发声源节点登记到引擎。
+- `cancelScheduled()`：对登记的发声源节点逐个 `stop(0)` + `disconnect()`（Web Audio 语义：stop 时间不晚于 start 时间即不发声），并清空登记；幂等。`pendingCount()` 返回当前待发声节点数。
+- 合成函数签名 `scheduleKick(ctx, time, register = () => {})`（Snare / HiHat 同）：第三个参数用于把源节点交给引擎登记，测试可不传。
 
 ### `src/ui.js`
 ```js
-export function mountDrumMachine(root, { sequencer, engine, schedulerFactory })
+export function mountDrumMachine(root, { sequencer, bpm, createAudioContext })
+// → { sequencer, start(), stop(), isPlaying(), destroy() }
 ```
-渲染 3×16 按钮网格、播放/停止按钮、步号指示；`onStep` → 移除旧 `.current`、给当前步列加 `.current`。
+- `root` 内需存在 `#grid` / `#play` / `#step-display`（`#bpm` 可选）；`sequencer` 缺省用 `createSequencer()`，`bpm` 缺省 120，`createAudioContext` 缺省取 `AudioContext` / `webkitAudioContext`。
+- 渲染 3×16 按钮网格、播放/停止按钮、步号指示；`onStep` → 按发声时间延迟后移除旧 `.is-current`、给当前步列加 `.is-current`。
+- AudioContext 与调度器在首次 `start()` 时惰性创建（浏览器要求用户手势后才能发声）；`stop()` → `scheduler.stop()`（含取消已排程发声）→ 清高亮定时器、步号复位「当前步：—」。
+- 格子激活态类为 `.is-active`（`aria-pressed` / `data-active` 同步），当前步高亮类为 `.is-current`。
 
 ## 关键决策
 
@@ -72,7 +81,8 @@ export function mountDrumMachine(root, { sequencer, engine, schedulerFactory })
 | 步进源 | `scheduler` 用 `sequencer.advance()` 取步号 | 步进循环逻辑只在 sequencer 一处，可单测 |
 | 定时器/时钟 | 构造参数注入 | 测试确定性、无真实等待 |
 | 音色 | 合成（oscillator + noise buffer + 包络） | 零外部资源，仓库自包含 |
-| 实时编辑 | 每步调度时现读 sequencer 状态 | 播放中改动在下一调度点即生效（≤0.1s） |
+| 实时编辑 | 每步调度时现读 sequencer 状态 | 播放中改动对尚未排入 lookahead 窗口的步立即生效；已排入窗口（≤0.1s）的步按原状态发声，最迟下一圈体现 |
+| 停止语义 | 仅清定时器 / 同时取消已排程节点 | 清定时器 **并** 取消已排入时间轴的发声（`scheduler.stop()` → `engine.cancelScheduled()`），保证停止即静音 |
 
 ## 交付形态
 
