@@ -44,6 +44,7 @@ function clonePattern(pattern) {
  * @param {string} [options.activePatternId] 初始曲目 id
  * @param {(fileName: string, text: string) => void} [options.downloadPattern] 导出实现（测试注入）
  * @param {() => AudioContext} [options.createAudioContext]
+ * @param {{setInterval: Function, clearInterval: Function}} [options.timers] 调度器定时器实现（测试注入）
  * @returns {{sequencer: object, start: Function, stop: Function, isPlaying: () => boolean, getActivePattern: () => object|null, setActivePattern: (id: string) => object|null, destroy: () => void}}
  */
 export function mountDrumMachine(root, options = {}) {
@@ -54,6 +55,7 @@ export function mountDrumMachine(root, options = {}) {
     patternStore = null,
     activePatternId = '',
     downloadPattern = null,
+    timers,
     createAudioContext = () => {
       const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!Ctor) {
@@ -100,6 +102,7 @@ export function mountDrumMachine(root, options = {}) {
   let scheduler = null;
   let engine = null;
   let playing = false;
+  let currentBpm = bpm;
   const highlightTimers = new Set();
 
   function cellKey(track, step) {
@@ -205,8 +208,14 @@ export function mountDrumMachine(root, options = {}) {
     applyPatternToSequencer(sequencer, pattern);
     paintAll();
     currentPatternId = pattern.id;
+    const nextBpm = Number.isFinite(pattern.bpm) && pattern.bpm > 0 ? pattern.bpm : currentBpm;
+    currentBpm = nextBpm;
     if (bpmLabel) {
-      bpmLabel.textContent = String(pattern.bpm);
+      bpmLabel.textContent = String(currentBpm);
+    }
+    // 播放中切换曲目：同步调度器步长，不重置 currentStep
+    if (scheduler) {
+      scheduler.setBpm(currentBpm);
     }
     if (patternSelect) {
       patternSelect.value = pattern.id;
@@ -236,7 +245,7 @@ export function mountDrumMachine(root, options = {}) {
       id: active?.id ?? currentPatternId ?? 'custom',
       name: active?.name ?? '自定义曲目',
       description: active?.description ?? '',
-      bpm: active?.bpm ?? bpm,
+      bpm: active?.bpm ?? currentBpm,
     });
   }
 
@@ -265,10 +274,14 @@ export function mountDrumMachine(root, options = {}) {
         return;
       }
       const active = findPattern(currentPatternId);
+      // 当前是已保存的自定义曲目时复用其 id（覆盖更新），避免重复保存产生重复条目
+      const existingCustomId =
+        active && !libraryIds.has(active.id) && patternStore.get(active.id) ? active.id : undefined;
       const pattern = sequencerToPattern(sequencer, {
+        id: existingCustomId,
         name,
         description: active?.description ?? '',
-        bpm: active?.bpm ?? bpm,
+        bpm: active?.bpm ?? currentBpm,
       });
       patternStore.save(pattern);
       currentPatternId = pattern.id;
@@ -400,8 +413,9 @@ export function mountDrumMachine(root, options = {}) {
     engine = createAudioEngine(audioContext);
     scheduler = createScheduler({
       sequencer,
-      bpm,
+      bpm: currentBpm,
       clock: audioContext,
+      timers,
       trigger: (track, time) => engine.trigger(track, time),
       // 停止时取消 lookahead 已排入时间轴的发声，避免停止后仍有声音
       cancelPending: () => engine.cancelScheduled(),
