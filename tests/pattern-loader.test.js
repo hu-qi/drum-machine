@@ -29,7 +29,7 @@ test('loadPatternLibrary：按清单加载全部曲目', async () => {
     },
   });
 
-  const result = await loadPatternLibrary({ fetchImpl, baseUrl: './patterns/' });
+  const result = await loadPatternLibrary({ fetchImpl, patternBase: './patterns/' });
   assert.equal(result.source, 'remote');
   assert.equal(result.patterns.length, index.patterns.length);
   assert.ok(result.patterns.some((pattern) => pattern.name === '东方红'));
@@ -43,7 +43,7 @@ test('loadPatternLibrary：网络失败回落内置曲库', async () => {
   const fetchImpl = async () => {
     throw new Error('offline');
   };
-  const result = await loadPatternLibrary({ fetchImpl, baseUrl: './patterns/' });
+  const result = await loadPatternLibrary({ fetchImpl, patternBase: './patterns/' });
   assert.equal(result.source, 'fallback');
   assert.ok(result.patterns.length >= 4);
   assert.ok(result.patterns.some((pattern) => pattern.name === '东方红'));
@@ -64,7 +64,7 @@ test('loadPatternLibrary：损坏 JSON 回落内置曲库', async () => {
       throw new SyntaxError('Unexpected token');
     },
   });
-  const result = await loadPatternLibrary({ fetchImpl, baseUrl: './patterns/' });
+  const result = await loadPatternLibrary({ fetchImpl, patternBase: './patterns/' });
   assert.equal(result.source, 'fallback');
   assert.ok(result.patterns.some((pattern) => pattern.name === '东方红'));
 });
