@@ -1,0 +1,11 @@
+{
+  "name": "drum-machine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser drum machine: 3 tracks x 16 steps, 120 BPM, Web Audio lookahead scheduling",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}
