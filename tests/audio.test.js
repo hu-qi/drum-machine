@@ -8,104 +8,9 @@ import {
   scheduleHiHat,
   VOICES,
 } from '../src/audio.js';
+import { createFakeAudioContext } from './support/fake-audio-context.js';
 
-function param(value = 0) {
-  return {
-    value,
-    setValueAtTime(v, t) {
-      this.value = v;
-      this.calls.push(['setValueAtTime', v, t]);
-    },
-    exponentialRampToValueAtTime(v, t) {
-      this.value = v;
-      this.calls.push(['exponentialRampToValueAtTime', v, t]);
-    },
-    linearRampToValueAtTime(v, t) {
-      this.value = v;
-      this.calls.push(['linearRampToValueAtTime', v, t]);
-    },
-    calls: [],
-  };
-}
-
-function node(kind, extra = {}) {
-  return {
-    kind,
-    connect(target) {
-      this.connectedTo.push(target);
-      return target;
-    },
-    connectedTo: [],
-    ...extra,
-  };
-}
-
-function fakeContext() {
-  const created = { oscillators: [], gains: [], sources: [], filters: [], buffers: [] };
-  const ctx = {
-    currentTime: 0,
-    sampleRate: 48000,
-    destination: node('destination'),
-    created,
-    createOscillator() {
-      const osc = node('oscillator', {
-        type: 'sine',
-        frequency: param(440),
-        startCalls: [],
-        stopCalls: [],
-        start(t) {
-          this.startCalls.push(t);
-        },
-        stop(t) {
-          this.stopCalls.push(t);
-        },
-      });
-      created.oscillators.push(osc);
-      return osc;
-    },
-    createGain() {
-      const gain = node('gain', { gain: param(1) });
-      created.gains.push(gain);
-      return gain;
-    },
-    createBufferSource() {
-      const src = node('bufferSource', {
-        buffer: null,
-        startCalls: [],
-        stopCalls: [],
-        start(t) {
-          this.startCalls.push(t);
-        },
-        stop(t) {
-          this.stopCalls.push(t);
-        },
-      });
-      created.sources.push(src);
-      return src;
-    },
-    createBiquadFilter() {
-      const filter = node('biquad', {
-        type: 'lowpass',
-        frequency: param(350),
-        Q: param(1),
-      });
-      created.filters.push(filter);
-      return filter;
-    },
-    createBuffer(channels, length) {
-      const buffer = {
-        channels,
-        length,
-        getChannelData() {
-          return new Float32Array(length);
-        },
-      };
-      created.buffers.push(buffer);
-      return buffer;
-    },
-  };
-  return ctx;
-}
+const fakeContext = createFakeAudioContext;
 
 test('VOICES 与音序器轨名一致（kick / snare / hat）', () => {
   assert.deepEqual(VOICES, ['kick', 'snare', 'hat']);
@@ -200,4 +105,54 @@ test('trigger 省略时间时使用上下文当前时间', () => {
   ctx.currentTime = 3.5;
   createAudioEngine(ctx).trigger('kick');
   assert.deepEqual(ctx.created.oscillators[0].startCalls, [3.5]);
+});
+
+test('取消接口清除已排入时间轴的发声节点，未来时间点不再发声', () => {
+  const ctx = fakeContext();
+  const engine = createAudioEngine(ctx);
+  engine.trigger('kick', 5);
+  engine.trigger('snare', 5.5);
+  engine.trigger('hat', 5.75);
+
+  const sources = [ctx.created.oscillators[0], ...ctx.created.sources];
+  assert.equal(engine.pendingCount(), 3, '三次触发应登记三个待发声源节点');
+  for (const source of sources) {
+    assert.equal(source.startCalls.length, 1);
+  }
+
+  engine.cancelScheduled();
+
+  assert.equal(engine.pendingCount(), 0, '取消后登记表应清空');
+  for (const source of sources) {
+    const start = source.startCalls[0];
+    const lastStop = source.stopCalls[source.stopCalls.length - 1];
+    assert.ok(
+      lastStop <= start,
+      `取消后的停止时间 ${lastStop} 必须不晚于起始 ${start}（Web Audio 语义：stop ≤ start 即不发声）`,
+    );
+    assert.equal(source.disconnected, true, '取消应同时断开输出，避免残留发声');
+  }
+});
+
+test('取消后再次触发照常排程发声（取消不影响后续播放）', () => {
+  const ctx = fakeContext();
+  const engine = createAudioEngine(ctx);
+  engine.trigger('kick', 5);
+  engine.cancelScheduled();
+
+  engine.trigger('hat', 6);
+  assert.equal(engine.pendingCount(), 1);
+  const hat = ctx.created.sources[ctx.created.sources.length - 1];
+  assert.deepEqual(hat.startCalls, [6], '新触发应按传入时间排程');
+  assert.deepEqual(hat.stopCalls, [6.06], '新触发不应带有取消产生的 stop(0)');
+  assert.equal(hat.disconnected, false);
+});
+
+test('重复取消是幂等的，不抛异常也不误伤后续节点', () => {
+  const ctx = fakeContext();
+  const engine = createAudioEngine(ctx);
+  engine.trigger('snare', 2);
+  engine.cancelScheduled();
+  assert.doesNotThrow(() => engine.cancelScheduled());
+  assert.equal(engine.pendingCount(), 0);
 });

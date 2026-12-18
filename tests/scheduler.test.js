@@ -8,6 +8,8 @@ import {
   LOOKAHEAD_MS,
   SCHEDULE_AHEAD_TIME,
 } from '../src/scheduler.js';
+import { createAudioEngine } from '../src/audio.js';
+import { createFakeAudioContext } from './support/fake-audio-context.js';
 
 function fakeClock(start = 0) {
   let time = start;
@@ -226,4 +228,104 @@ test('重复 start 不重复注册定时器', () => {
 
 test('缺少 sequencer 时构造失败', () => {
   assert.throws(() => createScheduler({ clock: fakeClock(), timers: fakeTimers() }), TypeError);
+});
+
+test('stop 调用注入的 cancelPending，取消已排入 lookahead 窗口的发声', () => {
+  const sequencer = createSequencer();
+  for (const track of sequencer.tracks) {
+    for (let step = 0; step < sequencer.steps; step += 1) {
+      sequencer.setActive(track, step, true);
+    }
+  }
+  const clock = fakeClock();
+  const timers = fakeTimers();
+  let cancelCalls = 0;
+  const scheduler = createScheduler({
+    sequencer,
+    clock,
+    timers,
+    trigger: () => {},
+    cancelPending: () => {
+      cancelCalls += 1;
+    },
+  });
+
+  scheduler.start();
+  clock.advance(stepInterval(120));
+  scheduler.tick();
+  assert.equal(cancelCalls, 0, '播放中不应取消已排程发声');
+
+  scheduler.stop();
+  assert.equal(cancelCalls, 1, 'stop 应取消已排入时间轴的发声节点');
+  scheduler.stop();
+  assert.equal(cancelCalls, 1, '重复 stop 不应重复取消');
+});
+
+test('停止后未来时间点的已调度发声不会发生（调度器 + 音频引擎联调）', () => {
+  const sequencer = createSequencer();
+  for (const track of sequencer.tracks) {
+    for (let step = 0; step < sequencer.steps; step += 1) {
+      sequencer.setActive(track, step, true);
+    }
+  }
+  const ctx = createFakeAudioContext();
+  const engine = createAudioEngine(ctx);
+  const clock = fakeClock();
+  const timers = fakeTimers();
+  const scheduler = createScheduler({
+    sequencer,
+    clock,
+    timers,
+    trigger: (track, time) => engine.trigger(track, time),
+    cancelPending: () => engine.cancelScheduled(),
+  });
+
+  scheduler.start();
+  clock.advance(0.05);
+  scheduler.tick();
+  assert.ok(engine.pendingCount() > 0, '播放中应有已排入时间轴的发声节点');
+  const scheduled = [...ctx.created.oscillators, ...ctx.created.sources];
+  const future = scheduled.filter((node) => node.startCalls[0] > clock.currentTime);
+  assert.ok(future.length > 0, '应有未来时间点才发声的节点');
+
+  scheduler.stop();
+
+  assert.equal(engine.pendingCount(), 0, '停止后登记表应清空');
+  for (const node of scheduled) {
+    const start = node.startCalls[0];
+    const lastStop = node.stopCalls[node.stopCalls.length - 1];
+    assert.ok(
+      lastStop <= start,
+      `停止后已排程节点 ${node.kind} 的停止时间 ${lastStop} 不应晚于起始 ${start}（否则停止后仍会发声）`,
+    );
+    assert.equal(node.disconnected, true, `停止后已排程节点 ${node.kind} 应断开输出`);
+  }
+});
+
+test('停止后再次 start 仍能正常排程发声', () => {
+  const sequencer = createSequencer();
+  sequencer.toggle('kick', 0);
+  const ctx = createFakeAudioContext();
+  const engine = createAudioEngine(ctx);
+  const clock = fakeClock();
+  const timers = fakeTimers();
+  const scheduler = createScheduler({
+    sequencer,
+    clock,
+    timers,
+    trigger: (track, time) => engine.trigger(track, time),
+    cancelPending: () => engine.cancelScheduled(),
+  });
+
+  scheduler.start();
+  clock.advance(stepInterval(120));
+  scheduler.tick();
+  scheduler.stop();
+  const cancelled = ctx.created.oscillators.length;
+
+  scheduler.start();
+  assert.ok(engine.pendingCount() >= 1, '再次播放应立即排入第 0 步');
+  assert.ok(ctx.created.oscillators.length > cancelled, '再次播放应创建新的发声节点');
+  const restarted = ctx.created.oscillators[ctx.created.oscillators.length - 1];
+  assert.ok(restarted.stopCalls.every((t) => t > restarted.startCalls[0] || t === 0));
 });
