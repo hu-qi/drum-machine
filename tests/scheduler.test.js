@@ -329,3 +329,88 @@ test('停止后再次 start 仍能正常排程发声', () => {
   const restarted = ctx.created.oscillators[ctx.created.oscillators.length - 1];
   assert.ok(restarted.stopCalls.every((t) => t > restarted.startCalls[0] || t === 0));
 });
+
+test('setBpm：动态更新步长且不重置 currentStep（播放中切换速度）', () => {
+  const sequencer = createSequencer();
+  for (const track of sequencer.tracks) {
+    for (let step = 0; step < sequencer.steps; step += 1) {
+      sequencer.setActive(track, step, true);
+    }
+  }
+  const clock = fakeClock();
+  const timers = fakeTimers();
+  const steps = [];
+  const scheduler = makeScheduler({
+    sequencer,
+    clock,
+    timers,
+    onStep: (step, time) => steps.push({ step, time }),
+  });
+
+  scheduler.start();
+  assert.equal(scheduler.bpm, 120);
+  assert.equal(scheduler.stepInterval, stepInterval(120));
+
+  const slow = stepInterval(60);
+  scheduler.setBpm(60);
+  assert.equal(scheduler.bpm, 60);
+  assert.equal(scheduler.stepInterval, slow);
+  assert.equal(sequencer.getCurrentStep(), 1, 'setBpm 不得重置 currentStep');
+
+  // 切换后按新步长继续排程：上一次排程的 nextStepTime=0.125 保持不变，后续步按 0.25s 推进
+  clock.advance(0.125);
+  scheduler.tick();
+  clock.advance(slow);
+  scheduler.tick();
+  clock.advance(slow);
+  scheduler.tick();
+
+  const times = steps.map((s) => s.time);
+  assert.deepEqual(steps.map((s) => s.step), [0, 1, 2, 3]);
+  assert.ok(Math.abs(times[2] - times[1] - slow) < 1e-9, '切换后步间隔应为新 BPM 的步长');
+  assert.ok(Math.abs(times[3] - times[2] - slow) < 1e-9, '切换后步间隔应为新 BPM 的步长');
+});
+
+test('setBpm：start 前设置的速度在首次播放时生效', () => {
+  const sequencer = createSequencer();
+  for (const track of sequencer.tracks) {
+    for (let step = 0; step < sequencer.steps; step += 1) {
+      sequencer.setActive(track, step, true);
+    }
+  }
+  const clock = fakeClock();
+  const timers = fakeTimers();
+  const steps = [];
+  const scheduler = makeScheduler({
+    sequencer,
+    clock,
+    timers,
+    onStep: (step, time) => steps.push({ step, time }),
+  });
+
+  scheduler.setBpm(60);
+  scheduler.start();
+  const slow = stepInterval(60);
+  for (let i = 0; i < 8; i += 1) {
+    clock.advance(slow);
+    scheduler.tick();
+  }
+  const times = steps.map((s) => s.time);
+  times.forEach((time, index) => {
+    assert.ok(Math.abs(time - index * slow) < 1e-9, `第 ${index} 步应按 60 BPM 步长排程`);
+  });
+});
+
+test('setBpm：非法 BPM 抛 RangeError 且不改变当前速度', () => {
+  const sequencer = createSequencer();
+  const scheduler = makeScheduler({
+    sequencer,
+    clock: fakeClock(),
+    timers: fakeTimers(),
+  });
+  assert.throws(() => scheduler.setBpm(0), RangeError);
+  assert.throws(() => scheduler.setBpm(-30), RangeError);
+  assert.throws(() => scheduler.setBpm(Number.NaN), RangeError);
+  assert.equal(scheduler.bpm, 120);
+  assert.equal(scheduler.stepInterval, stepInterval(120));
+});
