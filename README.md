@@ -1,6 +1,6 @@
 # drum-machine
 
-使用 Grape 实现的可视化 Web 鼓机：3 轨（Kick / Snare / Hi-Hat）× 16 步音序器，120 BPM，16 步一圈连续循环，播放中可实时编辑（未排入 lookahead 窗口的步立即生效，已排入的步下一圈生效），当前步高亮，停止即静音。
+使用 Grape 实现的可视化 Web 鼓机：3 轨（Kick / Snare / Hi-Hat）× 16 步音序器，默认 120 BPM 并随曲目 BPM 动态切换，内置曲库与自定义曲目管理，16 步一圈连续循环，播放中可实时编辑（未排入 lookahead 窗口的步立即生效，已排入的步下一圈生效），支持播放中原地切换曲目（不重置步进、节拍连续），当前步高亮，停止即静音。
 
 ## 运行
 
@@ -28,8 +28,11 @@ npm test        # 等价于 node --test，使用 Node 内置测试运行器
 |------|------|
 | `index.html` / `style.css` | 页面结构与样式（3×16 网格、播放/停止、当前步高亮） |
 | `src/sequencer.js` | 音序器纯逻辑：步进状态、循环推进、激活轨集合 |
-| `src/scheduler.js` | Web Audio lookahead 调度（25ms 轮询、提前 0.1s，步长 `60/BPM/4`） |
+| `src/scheduler.js` | Web Audio lookahead 调度（25ms 轮询、提前 0.1s，步长 `60/BPM/4`，支持 `setBpm` 动态变速） |
 | `src/audio.js` | Kick / Snare / Hi-Hat 合成音色（无外部音频资源） |
-| `src/ui.js` | 网格渲染、交互绑定、当前步高亮 |
+| `src/ui.js` | 网格渲染、交互绑定、当前步高亮、曲目选择与自定义曲目管理、BPM 同步 |
 | `src/patterns.js` | 预置基础节奏 |
-| `tests/*.test.js` | 音序器 / 调度器 / 音频 / 页面结构测试 |
+| `src/pattern-library.js` | 曲目 schema 校验、曲目/音序器双向转换、序列化/解析、自定义曲目存储 |
+| `src/pattern-loader.js` | 按清单加载 `patterns/` 曲库，失败时回落内置曲目 |
+| `patterns/` | 内置曲库：一曲一 JSON（`dongfanghong`/`liushui`/`rock`/`electronic`/`hiphop`）+ `index.json` 清单 |
+| `tests/*.test.js` | 音序器 / 调度器 / 音频 / 曲库校验与加载 / 曲目切换行为 / 页面结构测试 |

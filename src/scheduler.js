@@ -1,5 +1,6 @@
 /**
- * 步进调度器：Web Audio lookahead 调度，保证 120 BPM 连续循环不漂移。
+ * 步进调度器：Web Audio lookahead 调度，保证按当前 BPM 连续循环不漂移。
+ * 支持播放中通过 setBpm 动态变速：只更新步长，不重置 currentStep。
  *
  * 思路（Chris Wilson "A Tale of Two Clocks"）：用 25ms 的 setInterval 轮询，
  * 每次把「未来 0.1s 内该响的步」提前排进 Web Audio 的时间轴，
@@ -62,9 +63,22 @@ export function createScheduler({
   }
 
   const interval = stepInterval(bpm);
+  let currentBpm = bpm;
+  let currentInterval = interval;
   let running = false;
   let timerId = null;
   let nextStepTime = 0;
+
+  /**
+   * 动态更新速度：只替换后续步长，不重置 currentStep / nextStepTime，保证播放连续。
+   * 非法 BPM 抛 RangeError 且不改变当前速度。
+   */
+  function setBpm(nextBpm) {
+    const nextInterval = stepInterval(nextBpm);
+    currentBpm = nextBpm;
+    currentInterval = nextInterval;
+    return currentBpm;
+  }
 
   /** 把「未来窗口内」的步提前排进时间轴。 */
   function tick() {
@@ -83,7 +97,7 @@ export function createScheduler({
         trigger(track, nextStepTime, step);
       }
       onStep(step, nextStepTime);
-      nextStepTime += interval;
+      nextStepTime += currentInterval;
     }
   }
 
@@ -117,9 +131,14 @@ export function createScheduler({
     start,
     stop,
     tick,
+    setBpm,
     isRunning: () => running,
     getNextStepTime: () => nextStepTime,
-    stepInterval: interval,
-    bpm,
+    get stepInterval() {
+      return currentInterval;
+    },
+    get bpm() {
+      return currentBpm;
+    },
   };
 }

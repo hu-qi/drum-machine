@@ -1,5 +1,5 @@
 /**
- * 页面交互层：渲染 3×16 步网格、绑定点击切换、播放/停止、当前步高亮。
+ * 页面交互层：渲染 3×16 步网格、绑定点击切换、播放/停止、当前步高亮、曲目选择与自定义曲目管理。
  *
  * 与 sequencer / scheduler / audio 解耦：只负责 DOM 与把调度回调映射成高亮。
  */
@@ -7,6 +7,15 @@
 import { createSequencer } from './sequencer.js';
 import { createScheduler } from './scheduler.js';
 import { createAudioEngine } from './audio.js';
+import {
+  PATTERN_VERSION,
+  validatePattern,
+  applyPatternToSequencer,
+  sequencerToPattern,
+  serializePattern,
+  parsePatternJSON,
+  createPatternId,
+} from './pattern-library.js';
 
 export const DEFAULT_BPM = 120;
 
@@ -19,6 +28,10 @@ export const TRACK_LABELS = {
 const PLAY_LABEL = '▶ 播放';
 const STOP_LABEL = '■ 停止';
 
+function clonePattern(pattern) {
+  return structuredClone(pattern);
+}
+
 /**
  * 把鼓机挂载到根元素上。
  *
@@ -26,13 +39,23 @@ const STOP_LABEL = '■ 停止';
  * @param {object} [options]
  * @param {ReturnType<typeof createSequencer>} [options.sequencer]
  * @param {number} [options.bpm]
+ * @param {object[]} [options.patterns] 内置曲库
+ * @param {object} [options.patternStore] 自定义曲目存储（createPatternStore 返回值）
+ * @param {string} [options.activePatternId] 初始曲目 id
+ * @param {(fileName: string, text: string) => void} [options.downloadPattern] 导出实现（测试注入）
  * @param {() => AudioContext} [options.createAudioContext]
- * @returns {{sequencer: object, start: Function, stop: Function, isPlaying: () => boolean, destroy: () => void}}
+ * @param {{setInterval: Function, clearInterval: Function}} [options.timers] 调度器定时器实现（测试注入）
+ * @returns {{sequencer: object, start: Function, stop: Function, isPlaying: () => boolean, getActivePattern: () => object|null, setActivePattern: (id: string) => object|null, destroy: () => void}}
  */
 export function mountDrumMachine(root, options = {}) {
   const {
     sequencer = createSequencer(),
     bpm = DEFAULT_BPM,
+    patterns = [],
+    patternStore = null,
+    activePatternId = '',
+    downloadPattern = null,
+    timers,
     createAudioContext = () => {
       const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!Ctor) {
@@ -58,6 +81,19 @@ export function mountDrumMachine(root, options = {}) {
     bpmLabel.textContent = String(bpm);
   }
 
+  const patternSelect = root.querySelector('#pattern-select');
+  const patternName = root.querySelector('#pattern-name');
+  const patternSave = root.querySelector('#pattern-save');
+  const patternDelete = root.querySelector('#pattern-delete');
+  const patternExport = root.querySelector('#pattern-export');
+  const patternImport = root.querySelector('#pattern-import');
+  const patternImportFile = root.querySelector('#pattern-import-file');
+  const patternStatus = root.querySelector('#pattern-status');
+
+  const libraryPatterns = patterns.filter((pattern) => validatePattern(pattern).valid).map(clonePattern);
+  const libraryIds = new Set(libraryPatterns.map((pattern) => pattern.id));
+  let currentPatternId = activePatternId || libraryPatterns[0]?.id || '';
+
   /** 每步对应的所有单元格（用于列高亮）。 */
   const columns = Array.from({ length: sequencer.steps }, () => []);
   const cells = new Map();
@@ -66,6 +102,7 @@ export function mountDrumMachine(root, options = {}) {
   let scheduler = null;
   let engine = null;
   let playing = false;
+  let currentBpm = bpm;
   const highlightTimers = new Set();
 
   function cellKey(track, step) {
@@ -78,6 +115,14 @@ export function mountDrumMachine(root, options = {}) {
     cell.classList.toggle('is-active', active);
     cell.setAttribute('aria-pressed', active ? 'true' : 'false');
     cell.dataset.active = active ? 'true' : 'false';
+  }
+
+  function paintAll() {
+    for (const track of sequencer.tracks) {
+      for (let step = 0; step < sequencer.steps; step += 1) {
+        paintCell(track, step);
+      }
+    }
   }
 
   function clearHighlight() {
@@ -102,6 +147,217 @@ export function mountDrumMachine(root, options = {}) {
       cell.classList.add('is-current');
     }
     stepDisplay.textContent = `当前步：${step + 1} / ${sequencer.steps}`;
+  }
+
+  // —— 曲目选择与自定义曲目 ——
+  function customPatterns() {
+    return patternStore ? patternStore.list() : [];
+  }
+
+  function allPatterns() {
+    return [...libraryPatterns, ...customPatterns()];
+  }
+
+  function findPattern(id) {
+    return allPatterns().find((pattern) => pattern.id === id) ?? null;
+  }
+
+  function setStatus(message, kind = 'info') {
+    if (!patternStatus) {
+      return;
+    }
+    patternStatus.textContent = message;
+    patternStatus.dataset.kind = kind;
+  }
+
+  function addOptionGroup(label, items, selectedId) {
+    if (!patternSelect || items.length === 0) {
+      return;
+    }
+    const group = doc.createElement('optgroup');
+    group.label = label;
+    for (const pattern of items) {
+      const option = doc.createElement('option');
+      option.value = pattern.id;
+      option.textContent = pattern.name;
+      if (pattern.id === selectedId) {
+        option.selected = true;
+      }
+      group.appendChild(option);
+    }
+    patternSelect.appendChild(group);
+  }
+
+  function refreshPatternOptions(selectedId = currentPatternId) {
+    if (!patternSelect) {
+      return;
+    }
+    patternSelect.innerHTML = '';
+    addOptionGroup('内置曲库', libraryPatterns, selectedId);
+    addOptionGroup('自定义曲目', customPatterns(), selectedId);
+    if (selectedId) {
+      patternSelect.value = selectedId;
+    }
+  }
+
+  function applyPattern(pattern) {
+    if (!pattern) {
+      return null;
+    }
+    // 原地逐格改写同一 sequencer：不重建实例、不重置 currentStep，播放中切换节拍连续
+    applyPatternToSequencer(sequencer, pattern);
+    paintAll();
+    currentPatternId = pattern.id;
+    const nextBpm = Number.isFinite(pattern.bpm) && pattern.bpm > 0 ? pattern.bpm : currentBpm;
+    currentBpm = nextBpm;
+    if (bpmLabel) {
+      bpmLabel.textContent = String(currentBpm);
+    }
+    // 播放中切换曲目：同步调度器步长，不重置 currentStep
+    if (scheduler) {
+      scheduler.setBpm(currentBpm);
+    }
+    if (patternSelect) {
+      patternSelect.value = pattern.id;
+    }
+    return pattern;
+  }
+
+  function defaultDownload(fileName, text) {
+    if (downloadPattern) {
+      downloadPattern(fileName, text);
+      return;
+    }
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = doc.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    doc.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function currentPatternSnapshot() {
+    const active = findPattern(currentPatternId);
+    return sequencerToPattern(sequencer, {
+      id: active?.id ?? currentPatternId ?? 'custom',
+      name: active?.name ?? '自定义曲目',
+      description: active?.description ?? '',
+      bpm: active?.bpm ?? currentBpm,
+    });
+  }
+
+  if (patternSelect) {
+    patternSelect.addEventListener('change', () => {
+      const pattern = findPattern(patternSelect.value);
+      if (!pattern) {
+        setStatus('曲目不存在或已删除', 'error');
+        return;
+      }
+      applyPattern(pattern);
+      setStatus(`当前曲目：${pattern.name}`);
+    });
+  }
+
+  if (patternSave) {
+    patternSave.addEventListener('click', () => {
+      if (!patternStore) {
+        setStatus('当前环境不支持保存自定义曲目', 'error');
+        return;
+      }
+      const name = patternName?.value?.trim() ?? '';
+      if (!name) {
+        setStatus('请先输入曲目名称', 'error');
+        patternName?.focus?.();
+        return;
+      }
+      const active = findPattern(currentPatternId);
+      // 当前是已保存的自定义曲目时复用其 id（覆盖更新），避免重复保存产生重复条目
+      const existingCustomId =
+        active && !libraryIds.has(active.id) && patternStore.get(active.id) ? active.id : undefined;
+      const pattern = sequencerToPattern(sequencer, {
+        id: existingCustomId,
+        name,
+        description: active?.description ?? '',
+        bpm: active?.bpm ?? currentBpm,
+      });
+      patternStore.save(pattern);
+      currentPatternId = pattern.id;
+      refreshPatternOptions(pattern.id);
+      setStatus(`已保存自定义曲目：${pattern.name}`);
+    });
+  }
+
+  if (patternDelete) {
+    patternDelete.addEventListener('click', () => {
+      if (!currentPatternId || libraryIds.has(currentPatternId)) {
+        setStatus('内置曲目不可删除，请先保存为自定义曲目', 'error');
+        return;
+      }
+      if (!patternStore) {
+        setStatus('当前环境不支持删除自定义曲目', 'error');
+        return;
+      }
+      const removed = patternStore.remove(currentPatternId);
+      if (!removed) {
+        setStatus('曲目不存在或已删除', 'error');
+        return;
+      }
+      const next = libraryPatterns[0] ?? null;
+      currentPatternId = next?.id ?? '';
+      refreshPatternOptions(currentPatternId);
+      if (next) {
+        applyPattern(next);
+      }
+      setStatus('已删除自定义曲目');
+    });
+  }
+
+  if (patternExport) {
+    patternExport.addEventListener('click', () => {
+      const pattern = currentPatternSnapshot();
+      const { valid, errors } = validatePattern(pattern);
+      if (!valid) {
+        setStatus(`导出失败：${errors.join('; ')}`, 'error');
+        return;
+      }
+      const text = serializePattern(pattern);
+      const fileName = `${pattern.id}.json`;
+      defaultDownload(fileName, text);
+      setStatus(`已导出 ${fileName}`);
+    });
+  }
+
+  if (patternImport && patternImportFile) {
+    patternImport.addEventListener('click', () => patternImportFile.click());
+    patternImportFile.addEventListener('change', async () => {
+      const file = patternImportFile.files?.[0];
+      if (!file) {
+        return;
+      }
+      try {
+        if (!patternStore) {
+          throw new Error('当前环境不支持保存自定义曲目');
+        }
+        const text = await file.text();
+        const imported = parsePatternJSON(text);
+        const pattern = { ...imported, version: PATTERN_VERSION };
+        if (libraryIds.has(pattern.id) || patternStore.get(pattern.id)) {
+          pattern.id = createPatternId(pattern.name);
+        }
+        patternStore.save(pattern);
+        currentPatternId = pattern.id;
+        refreshPatternOptions(pattern.id);
+        applyPattern(pattern);
+        setStatus(`已导入曲目：${pattern.name}`);
+      } catch (error) {
+        setStatus(`导入失败：${error.message}`, 'error');
+      } finally {
+        patternImportFile.value = '';
+      }
+    });
   }
 
   // —— 渲染网格 ——
@@ -139,11 +395,15 @@ export function mountDrumMachine(root, options = {}) {
   }
 
   // 初始图案（如预置节奏）需要立即反映到格子上
-  for (const track of sequencer.tracks) {
-    for (let step = 0; step < sequencer.steps; step += 1) {
-      paintCell(track, step);
-    }
+  paintAll();
+
+  // 选中初始曲目并同步 BPM 标注（曲库首个 / 传入 id）
+  const initialPattern = findPattern(currentPatternId);
+  if (initialPattern) {
+    applyPattern(initialPattern);
+    setStatus(`当前曲目：${initialPattern.name}`);
   }
+  refreshPatternOptions(currentPatternId);
 
   function ensureScheduler() {
     if (scheduler) {
@@ -153,8 +413,9 @@ export function mountDrumMachine(root, options = {}) {
     engine = createAudioEngine(audioContext);
     scheduler = createScheduler({
       sequencer,
-      bpm,
+      bpm: currentBpm,
       clock: audioContext,
+      timers,
       trigger: (track, time) => engine.trigger(track, time),
       // 停止时取消 lookahead 已排入时间轴的发声，避免停止后仍有声音
       cancelPending: () => engine.cancelScheduled(),
@@ -220,6 +481,14 @@ export function mountDrumMachine(root, options = {}) {
     start,
     stop,
     isPlaying: () => playing,
+    getActivePattern: () => findPattern(currentPatternId),
+    setActivePattern(id) {
+      const pattern = findPattern(id);
+      if (!pattern) {
+        return null;
+      }
+      return applyPattern(pattern);
+    },
     destroy() {
       stop();
       doc.removeEventListener('keydown', onKeydown);
